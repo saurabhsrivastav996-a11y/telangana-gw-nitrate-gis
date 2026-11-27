@@ -1,0 +1,5 @@
+numpy>=1.26,<3
+pandas>=2.0,<3
+folium>=0.18,<1
+streamlit>=1.50,<2
+streamlit-folium>=0.24,<1
