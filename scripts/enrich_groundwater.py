@@ -514,9 +514,30 @@ def enrich_row(row, precipitation_client, sentinel_client):
     return enriched
 
 
-def enrich_file(input_path, output_path, cache_dir, limit=None):
+def enrich_file(
+    input_path,
+    output_path,
+    cache_dir,
+    limit=None,
+    source_file=None,
+    date_from=None,
+    date_to=None,
+    well_names=None,
+):
     if limit is not None and limit < 1:
         raise ValueError("--limit must be a positive integer")
+    try:
+        date_from = dt.date.fromisoformat(date_from) if date_from else None
+        date_to = dt.date.fromisoformat(date_to) if date_to else None
+    except ValueError as error:
+        raise ValueError("--date-from and --date-to must use YYYY-MM-DD") from error
+    if date_from and date_to and date_from > date_to:
+        raise ValueError("--date-from must not be later than --date-to")
+    selected_well_names = {
+        name.strip().casefold()
+        for name in (well_names or [])
+        if name.strip()
+    }
     input_path = Path(input_path)
     output_path = Path(output_path)
     with input_path.open("r", newline="", encoding="utf-8-sig", errors="replace") as source:
@@ -528,9 +549,26 @@ def enrich_file(input_path, output_path, cache_dir, limit=None):
         for row in reader:
             if limit is not None and len(rows) >= limit:
                 break
+            if source_file and row.get("source_file") != source_file:
+                continue
+            if selected_well_names and (
+                (row.get("well_name") or "").strip().casefold()
+                not in selected_well_names
+            ):
+                continue
+            if date_from or date_to:
+                sample_day = observation_date(row)
+                if sample_day is None:
+                    continue
+                if date_from and sample_day < date_from:
+                    continue
+                if date_to and sample_day > date_to:
+                    continue
             rows.append(row)
     if not rows:
-        raise ValueError("input CSV contains no observations to enrich")
+        raise ValueError(
+            "input CSV contains no observations matching the selected filters"
+        )
 
     precipitation_client = OpenMeteoClient(cache_dir)
     sentinel_client = Sentinel2Client(cache_dir)
@@ -568,9 +606,35 @@ def main(argv=None):
         type=int,
         help="process at most this many rows (useful for a small live validation)",
     )
+    parser.add_argument(
+        "--source-file",
+        help="enrich only rows whose source_file exactly matches this name",
+    )
+    parser.add_argument(
+        "--date-from",
+        help="include only observations on or after this actual YYYY-MM-DD sample date",
+    )
+    parser.add_argument(
+        "--date-to",
+        help="include only observations on or before this actual YYYY-MM-DD sample date",
+    )
+    parser.add_argument(
+        "--well-name",
+        action="append",
+        help="include only this well name; may be supplied more than once",
+    )
     args = parser.parse_args(argv)
     try:
-        count = enrich_file(args.input, args.output, args.cache_dir, args.limit)
+        count = enrich_file(
+            args.input,
+            args.output,
+            args.cache_dir,
+            args.limit,
+            args.source_file,
+            args.date_from,
+            args.date_to,
+            args.well_name,
+        )
     except (OSError, csv.Error, ValueError) as error:
         print("Enrichment failed: {}".format(error), file=sys.stderr)
         return 1

@@ -16,9 +16,11 @@ from folium.plugins import MarkerCluster
 from streamlit_folium import st_folium
 
 from scripts.dashboard_data import (
+    CGWB_SOURCE,
     CHEMICAL_LIMITS,
     SEASONAL_LABELS,
     STANDARD_REFERENCES,
+    prepare_dated_cgwb_reference,
     prepare_dashboard_data,
 )
 from scripts.ingest_groundwater import (
@@ -289,6 +291,90 @@ else:
     )
     map_view.get_root().html.add_child(legend)
     st_folium(map_view, height=610, use_container_width=True, returned_objects=[])
+
+st.subheader("Dated CGWB environmental reference observations")
+st.caption(
+    "Separate from the seasonal comparison: these points use the dates actually "
+    "recorded in the CGWB source. They are not paired to seasonal station IDs and "
+    "do not supply seasonal rainfall/NDVI associations."
+)
+dated_reference = prepare_dated_cgwb_reference(enriched)
+if dated_reference.empty:
+    st.info(
+        "No timestamped CGWB rows with usable coordinates are available in the "
+        "loaded enrichment file. Seasonal Telangana rows have no sample dates."
+    )
+else:
+    reference_center = [
+        float(dated_reference["latitude"].median()),
+        float(dated_reference["longitude"].median()),
+    ]
+    reference_map = folium.Map(
+        location=reference_center,
+        zoom_start=9 if len(dated_reference) <= 25 else 7,
+        control_scale=True,
+    )
+    reference_cluster = MarkerCluster(name="Dated CGWB observations").add_to(
+        reference_map
+    )
+    for _, row in dated_reference.iterrows():
+        precipitation_status = str(row.get("precipitation_status", "missing"))
+        sentinel_status = str(row.get("sentinel2_status", "missing"))
+        if precipitation_status == "ok" and sentinel_status == "ok":
+            color = "#238636"
+        elif precipitation_status == "ok" or sentinel_status == "ok":
+            color = "#d29922"
+        else:
+            color = "#8c959f"
+        popup_rows = [
+            ("Source", CGWB_SOURCE),
+            ("Station", row.get("well_name", "")),
+            ("Actual sample date", row["observation_date"].date().isoformat()),
+            (
+                "30-day precipitation",
+                "{} ({})".format(
+                    _display_value(row.get("precipitation_30d_mm"), " mm"),
+                    precipitation_status,
+                ),
+            ),
+            (
+                "Sentinel-2 NDVI",
+                "{} ({})".format(
+                    _display_value(row.get("sentinel2_ndvi_median")),
+                    sentinel_status,
+                ),
+            ),
+            ("Sentinel scene", row.get("sentinel2_scene_id", "Unavailable")),
+            ("Sentinel acquisition", row.get("sentinel2_scene_datetime", "Unavailable")),
+        ]
+        popup_content = "<table>{}</table>".format("".join(
+            "<tr><th>{}</th><td>{}</td></tr>".format(
+                html.escape(str(label)),
+                html.escape(str(value)) if value is not None else "Unavailable",
+            )
+            for label, value in popup_rows
+        ))
+        folium.CircleMarker(
+            location=[float(row["latitude"]), float(row["longitude"])],
+            radius=7,
+            color=color,
+            fill=True,
+            fill_color=color,
+            fill_opacity=0.85,
+            tooltip="{} | {}".format(
+                html.escape(str(row.get("well_name", "CGWB site"))),
+                row["observation_date"].date().isoformat(),
+            ),
+            popup=folium.Popup(popup_content, max_width=420),
+        ).add_to(reference_cluster)
+    folium.LayerControl(collapsed=True).add_to(reference_map)
+    st_folium(
+        reference_map,
+        height=500,
+        use_container_width=True,
+        returned_objects=[],
+        key="dated_cgwb_reference_map",
+    )
 
 st.subheader("Paired chemical shifts and environmental values")
 table_columns = [

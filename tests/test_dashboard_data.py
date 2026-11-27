@@ -3,8 +3,10 @@ import unittest
 import pandas as pd
 
 from scripts.dashboard_data import (
+    CGWB_SOURCE,
     CHEMICAL_LIMITS,
     classify_measurement,
+    prepare_dated_cgwb_reference,
     prepare_dashboard_data,
 )
 from scripts.seasonal_hypothesis import POST_SOURCE, PRE_SOURCE
@@ -118,6 +120,50 @@ class GroundwaterDashboardDataTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "duplicate enriched station rows"):
             prepare_dashboard_data(observations(("ST-1",)), enriched)
+
+    def test_dated_cgwb_reference_requires_real_timestamp_and_valid_telanga_coordinates(self):
+        enriched = pd.DataFrame([
+            {
+                "source_file": CGWB_SOURCE,
+                "sample_timestamp": "2021-05-30T08:00:00",
+                "well_name": "Well A",
+                "latitude": "17.1",
+                "longitude": "79.2",
+                "precipitation_status": "ok",
+                "precipitation_30d_mm": "14.3",
+                "sentinel2_status": "ok",
+                "sentinel2_ndvi_median": "0.42",
+            },
+            {
+                "source_file": CGWB_SOURCE,
+                "sample_timestamp": "",
+                "well_name": "Undated",
+                "latitude": "17.1",
+                "longitude": "79.2",
+                "precipitation_status": "ok",
+                "precipitation_30d_mm": "1",
+                "sentinel2_status": "ok",
+                "sentinel2_ndvi_median": "0.1",
+            },
+            {
+                "source_file": CGWB_SOURCE,
+                "sample_timestamp": "2021-05-30",
+                "well_name": "Invalid location",
+                "latitude": "95",
+                "longitude": "79.2",
+                "precipitation_status": "ok",
+                "precipitation_30d_mm": "1",
+                "sentinel2_status": "ok",
+                "sentinel2_ndvi_median": "0.1",
+            },
+        ])
+
+        reference = prepare_dated_cgwb_reference(enriched)
+
+        self.assertEqual(len(reference), 1)
+        self.assertEqual(reference.iloc[0]["well_name"], "Well A")
+        self.assertEqual(reference.iloc[0]["precipitation_30d_mm"], 14.3)
+        self.assertAlmostEqual(reference.iloc[0]["sentinel2_ndvi_median"], 0.42)
 
 
 if __name__ == "__main__":

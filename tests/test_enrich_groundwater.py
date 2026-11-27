@@ -13,6 +13,7 @@ from scripts.enrich_groundwater import (
     OpenMeteoClient,
     Sentinel2Client,
     _utm_circle,
+    enrich_file,
     enrich_row,
     precipitation_window,
     select_nearest_scene,
@@ -53,6 +54,75 @@ class FakeCatalog:
 
 
 class GroundwaterEnrichmentTests(unittest.TestCase):
+    def test_enrichment_filters_use_actual_source_date_and_well_names(self):
+        rows = [
+            {
+                "source_file": "cgwb.csv",
+                "sample_id": "keep-1",
+                "well_name": "Aliabad",
+                "sample_timestamp": "2021-05-30T08:00:00",
+            },
+            {
+                "source_file": "cgwb.csv",
+                "sample_id": "keep-2",
+                "well_name": "Amberpet-PZ",
+                "sample_timestamp": "2021-05-30",
+            },
+            {
+                "source_file": "cgwb.csv",
+                "sample_id": "wrong-well",
+                "well_name": "Other",
+                "sample_timestamp": "2021-05-30",
+            },
+            {
+                "source_file": "cgwb.csv",
+                "sample_id": "wrong-date",
+                "well_name": "Aliabad",
+                "sample_timestamp": "2019-05-30",
+            },
+            {
+                "source_file": "seasonal.csv",
+                "sample_id": "wrong-source",
+                "well_name": "Aliabad",
+                "sample_timestamp": "2021-05-30",
+            },
+            {
+                "source_file": "cgwb.csv",
+                "sample_id": "undated",
+                "well_name": "Aliabad",
+                "sample_timestamp": "",
+            },
+        ]
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "observations.csv"
+            output = root / "enriched.csv"
+            with source.open("w", newline="", encoding="utf-8") as handle:
+                writer = csv.DictWriter(handle, fieldnames=rows[0].keys())
+                writer.writeheader()
+                writer.writerows(rows)
+            with patch(
+                "scripts.enrich_groundwater.enrich_row",
+                side_effect=lambda row, *_args: dict(row),
+            ):
+                count = enrich_file(
+                    source,
+                    output,
+                    root / "cache",
+                    limit=3,
+                    source_file="cgwb.csv",
+                    date_from="2021-05-30",
+                    date_to="2021-05-30",
+                    well_names=["Aliabad", "Amberpet-PZ"],
+                )
+            with output.open("r", newline="", encoding="utf-8-sig") as handle:
+                enriched_rows = list(csv.DictReader(handle))
+
+        self.assertEqual(count, 2)
+        self.assertEqual(
+            [row["sample_id"] for row in enriched_rows], ["keep-1", "keep-2"]
+        )
+
     def test_date_window_semantics_are_explicit_and_inclusive(self):
         sample_day = dt.date(2025, 3, 1)
         self.assertEqual(

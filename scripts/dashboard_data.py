@@ -11,8 +11,8 @@ from scripts.seasonal_hypothesis import (
     COORDINATE_TOLERANCE_METERS,
     POST_SOURCE,
     PRE_SOURCE,
-    _distance_meters,
     _station_key,
+    _distance_meters,
     pair_seasonal_observations,
 )
 
@@ -67,6 +67,7 @@ SEASONAL_LABELS = {
     PRE_SOURCE: "2025 pre-monsoon",
     POST_SOURCE: "2024 post-monsoon",
 }
+CGWB_SOURCE = "gwq_chemical_parameter_manual_cgwb_ts_1961_2025.csv"
 
 
 def classify_measurement(measure, value):
@@ -139,6 +140,42 @@ def prepare_dashboard_data(observations, enriched=None):
     return pairs, pairing_counts
 
 
+def prepare_dated_cgwb_reference(enriched):
+    """Keep actual-dated CGWB enrichment separate from undated seasonal rows."""
+    required = {
+        "source_file", "sample_timestamp", "well_name", "latitude", "longitude",
+        "precipitation_status", "precipitation_30d_mm",
+        "sentinel2_status", "sentinel2_ndvi_median",
+    }
+    if enriched is None:
+        return pd.DataFrame(columns=sorted(required))
+    missing_columns = required.difference(enriched.columns)
+    if missing_columns:
+        raise ValueError(
+            "enriched observations missing columns: {}".format(
+                ", ".join(sorted(missing_columns))
+            )
+        )
+    dated = enriched.loc[enriched["source_file"] == CGWB_SOURCE].copy()
+    dated["observation_date"] = pd.to_datetime(
+        dated["sample_timestamp"], errors="coerce", utc=True
+    )
+    dated["latitude"] = pd.to_numeric(dated["latitude"], errors="coerce")
+    dated["longitude"] = pd.to_numeric(dated["longitude"], errors="coerce")
+    dated["precipitation_30d_mm"] = pd.to_numeric(
+        dated["precipitation_30d_mm"], errors="coerce"
+    )
+    dated["sentinel2_ndvi_median"] = pd.to_numeric(
+        dated["sentinel2_ndvi_median"], errors="coerce"
+    )
+    valid = (
+        dated["observation_date"].notna()
+        & dated["latitude"].between(*TELANGANA_LATITUDE_RANGE)
+        & dated["longitude"].between(*TELANGANA_LONGITUDE_RANGE)
+    )
+    return dated.loc[valid].copy()
+
+
 def _attach_enrichment(pairs, enriched):
     result = pairs.copy()
     enrichment_fields = {
@@ -208,7 +245,7 @@ def _attach_enrichment(pairs, enriched):
                 result["_enrichment_latitude"],
                 result["_enrichment_longitude"],
             )
-            found = result["_enrichment_row_found"].fillna(False)
+            found = result["_enrichment_row_found"].astype("boolean").fillna(False)
             coordinates_valid = (
                 result["_enrichment_latitude"].between(-90, 90)
                 & result["_enrichment_longitude"].between(-180, 180)
